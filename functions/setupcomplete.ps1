@@ -4,7 +4,7 @@
 
 .DESCRIPTION
     This script runs after Windows installation completes and performs the following tasks:
-    - Shows a full-screen progress window with a step checklist, progress bar and elapsed time
+    - Shows a progress window with a step checklist, progress bar and elapsed time
     - Configures Delivery Optimization and renews the DHCP lease
     - Updates Windows Defender definitions and platform
     - Installs Windows Updates
@@ -12,25 +12,18 @@
     - Installs WinGet package manager
     - Logs all activities and reboots the system
 
+.PARAMETER ViewOnly
+    Display the current SetupComplete transcript from an interactive Windows PowerShell
+    console without running any deployment steps. Close the viewer with Alt+F4.
+
 .NOTES
     Author: Matthew Miles
-    Last Modified: January 17, 2026
-    If the progress window cannot be displayed (e.g. no interactive desktop), the script
-    continues normally and only logs progress to the console and transcript.
+    A rendered window is not necessarily visible on the Windows Setup desktop.
 #>
+param([switch]$ViewOnly)
 
-Write-Output 'Starting SetupComplete Script Process'
-Set-ExecutionPolicy RemoteSigned -Force -Scope CurrentUser
-
-# Ensure log directory exists
 $LogPath = 'C:\Windows\Temp\osdcloud-logs'
-if (!(Test-Path $LogPath)) {
-    New-Item -Path $LogPath -ItemType Directory -Force | Out-Null
-}
-Start-Transcript -Path "$LogPath\SetupComplete.log" -ErrorAction Ignore
-
-$StartTime = Get-Date
-Write-Host "Start Time: $($StartTime.ToString('hh:mm:ss'))"
+$TranscriptPath = "$LogPath\SetupComplete.log"
 
 # Progress window -------------------------------------------------------------
 $StepNames = @(
@@ -43,28 +36,12 @@ $StepNames = @(
 $script:StepState = [string[]]::new($StepNames.Count)
 for ($i = 0; $i -lt $StepNames.Count; $i++) { $script:StepState[$i] = 'Pending' }
 
-# Synchronized state shared with the window's runspace
-$script:Sync = [hashtable]::Synchronized(@{
-        Status    = 'Starting...'
-        Checklist = ''
-        Percent   = 0
-        Start     = $StartTime
-        Close     = $false
-    })
-
-function Start-ProgressWindow {
-    try {
-        $rs = [runspacefactory]::CreateRunspace()
-        $rs.ApartmentState = 'STA'
-        $rs.ThreadOptions = 'ReuseThread'
-        $rs.Open()
-        $rs.SessionStateProxy.SetVariable('sync', $script:Sync)
-
-        $ps = [powershell]::Create().AddScript({
-                Add-Type -AssemblyName PresentationFramework
-                [xml]$xaml = @'
+$showWindow = {
+    $ErrorActionPreference = 'Stop'
+    Add-Type -AssemblyName PresentationFramework
+    [xml]$xaml = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        WindowStyle="None" WindowState="Maximized" Topmost="True" ResizeMode="NoResize"
+        Title="Setup progress" Width="810" Height="510" WindowStartupLocation="CenterScreen" Topmost="True"
         ShowInTaskbar="False" Background="#FF101820">
   <Grid>
     <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" Width="720">
@@ -78,30 +55,64 @@ function Start-ProgressWindow {
   </Grid>
 </Window>
 '@
-                $window = [Windows.Markup.XamlReader]::Load([System.Xml.XmlNodeReader]::new($xaml))
-                $status = $window.FindName('Status')
-                $bar = $window.FindName('Bar')
-                $list = $window.FindName('Checklist')
-                $elapsed = $window.FindName('Elapsed')
+    $window = [Windows.Markup.XamlReader]::Load([System.Xml.XmlNodeReader]::new($xaml))
+    $status = $window.FindName('Status')
+    $bar = $window.FindName('Bar')
+    $list = $window.FindName('Checklist')
+    $elapsed = $window.FindName('Elapsed')
 
-                $timer = [Windows.Threading.DispatcherTimer]::new()
-                $timer.Interval = [TimeSpan]::FromMilliseconds(500)
-                $timer.Add_Tick({
-                        if ($sync.Close) { $window.Close(); return }
-                        $status.Text = $sync.Status
-                        $bar.Value = $sync.Percent
-                        $list.Text = $sync.Checklist
-                        $span = (Get-Date) - $sync.Start
-                        $elapsed.Text = 'Elapsed: {0:00}:{1:00}:{2:00}' -f [int]$span.TotalHours, $span.Minutes, $span.Seconds
-                    })
-                $timer.Start()
-                $window.ShowDialog() | Out-Null
-            })
+    $window.Add_ContentRendered({ $sync.Rendered = $true })
+    $timer = [Windows.Threading.DispatcherTimer]::new()
+    $timer.Interval = [TimeSpan]::FromMilliseconds(500)
+    $timer.Add_Tick({
+        if ($sync.Close) { $window.Close(); return }
+        $status.Text = $sync.Status
+        $bar.Value = $sync.Percent
+        $list.Text = $sync.Checklist
+        $span = (Get-Date) - $sync.Start
+        $elapsed.Text = 'Elapsed: {0:00}:{1:00}:{2:00}' -f [math]::Floor($span.TotalHours), $span.Minutes, $span.Seconds
+    })
+    $timer.Start()
+    try { $window.ShowDialog() | Out-Null }
+    finally { $timer.Stop() }
+}
+
+function Start-ProgressWindow {
+    try {
+        $rs = [runspacefactory]::CreateRunspace()
+        $rs.ApartmentState = 'STA'
+        $rs.ThreadOptions = 'ReuseThread'
+        $rs.Open()
+        $rs.SessionStateProxy.SetVariable('sync', $script:Sync)
+        $ps = [powershell]::Create().AddScript($showWindow.ToString())
         $ps.Runspace = $rs
-        $null = $ps.BeginInvoke()
+        $handle = $ps.BeginInvoke()
+        $script:Viewer = @{ Pipeline = $ps; Runspace = $rs; Handle = $handle }
     }
     catch {
         Write-Output "WARNING: Could not start progress window: $($_.Exception.Message)"
+    }
+}
+
+function Stop-ProgressWindow {
+    $script:Sync.Close = $true
+    if (!$script:Viewer) { return }
+    try {
+        if (!$script:Viewer.Handle.AsyncWaitHandle.WaitOne(3000)) {
+            Write-Warning 'Progress window did not close within three seconds.'
+            return
+        }
+        $script:Viewer.Pipeline.EndInvoke($script:Viewer.Handle)
+    }
+    catch {
+        Write-Warning "Progress window failed: $($_.Exception.Message)"
+    }
+    finally {
+        if ($script:Viewer.Handle.IsCompleted) {
+            $script:Viewer.Pipeline.Dispose()
+            $script:Viewer.Runspace.Dispose()
+            $script:Viewer = $null
+        }
     }
 }
 
@@ -124,9 +135,59 @@ function Set-Step {
     $script:Sync.Percent = [int](($finished / $StepNames.Count) * 100)
     if ($State -eq 'Running') { $script:Sync.Status = "Step $($Index + 1) of $($StepNames.Count): $($StepNames[$Index])..." }
 
-    Write-Output "[$($Index + 1)/$($StepNames.Count)] $($StepNames[$Index]): $State | Time: $((Get-Date).ToString('hh:mm:ss'))"
+    if (!$ViewOnly) {
+        Write-Output "[$($Index + 1)/$($StepNames.Count)] $($StepNames[$Index]): $State | Time: $((Get-Date).ToString('hh:mm:ss'))"
+    }
 }
 
+$script:Viewer = $null
+$StartTime = Get-Date
+$script:Sync = [hashtable]::Synchronized(@{
+    Status = 'Waiting for setup steps...'
+    Checklist = ''
+    Percent = 0
+    Start = $StartTime
+    Close = $false
+    Rendered = $false
+})
+
+if ($ViewOnly) {
+    $log = Get-Item -LiteralPath $TranscriptPath -ErrorAction Stop
+    $script:Sync.Start = $log.CreationTime
+    Start-ProgressWindow
+    if (!$script:Viewer) { return }
+    try {
+        $reader = [IO.StreamReader]::new([IO.File]::Open($TranscriptPath, 'Open', 'Read', 'ReadWrite'))
+        while (!$script:Viewer.Handle.IsCompleted) {
+            while ($null -ne ($line = $reader.ReadLine())) {
+                if ($line -match '^\[(\d+)/\d+\] .+: (Running|Done|Failed) \| Time:') {
+                    $index = [int]$Matches[1] - 1
+                    if ($index -ge 0 -and $index -lt $StepNames.Count) {
+                        Set-Step -Index $index -State $Matches[2]
+                    }
+                }
+                elseif ($line -like 'Run Time: * Minutes') {
+                    $script:Sync.Status = 'Setup finished.'
+                }
+            }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+    finally {
+        if ($reader) { $reader.Dispose() }
+        Stop-ProgressWindow
+    }
+    return
+}
+
+Write-Output 'Starting SetupComplete Script Process'
+Set-ExecutionPolicy RemoteSigned -Force -Scope CurrentUser
+if (!(Test-Path $LogPath)) {
+    New-Item -Path $LogPath -ItemType Directory -Force | Out-Null
+}
+Start-Transcript -Path $TranscriptPath -ErrorAction Continue
+Write-Host "Start Time: $($StartTime.ToString('hh:mm:ss'))"
+Write-Host "Setup progress: session=$([Diagnostics.Process]::GetCurrentProcess().SessionId); interactive=$([Environment]::UserInteractive); script=$PSCommandPath"
 Start-ProgressWindow
 Set-Step -Index 0 -State Running
 # -----------------------------------------------------------------------------
@@ -142,6 +203,11 @@ catch {
 }
 
 Start-Sleep -Seconds 5
+if ($script:Viewer) {
+    if ($script:Viewer.Handle.IsCompleted) { Stop-ProgressWindow }
+    elseif ($script:Sync.Rendered) { Write-Host 'WPF rendered in the setup process desktop.' }
+    else { Write-Warning 'WPF has not reported rendering. Provisioning will continue.' }
+}
 
 # Configure Delivery Optimization for Microsoft Connected Cache
 Write-Output 'Configuring Delivery Optimization for Microsoft Connected Cache'
@@ -236,8 +302,7 @@ Write-Host "End Time: $($EndTime.ToString('hh:mm:ss'))"
 $TotalTime = New-TimeSpan -Start $StartTime -End $EndTime
 $RunTimeMinutes = [math]::Round($TotalTime.TotalMinutes, 0)
 Write-Host "Run Time: $RunTimeMinutes Minutes"
-Stop-Transcript
 Start-Sleep -Seconds 3
-$script:Sync.Close = $true
-Start-Sleep -Seconds 1
+Stop-ProgressWindow
+Stop-Transcript
 Restart-Computer -Force
