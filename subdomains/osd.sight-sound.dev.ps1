@@ -104,7 +104,7 @@ if ($WindowsPhase -eq 'AuditMode') {
 #region OOBE
 if ($WindowsPhase -eq 'OOBE') {
     #Load everything needed to setup a new computer and register to AutoPilot
-    step-PendingReboot | Out-Null
+    #step-PendingReboot | Out-Null
     step-installCertificates
     step-setTimeZoneFromIP
     step-SetExecutionPolicy
