@@ -1,190 +1,93 @@
-#Requires -RunAsAdministrator
 <#
 .DESCRIPTION
-    Configure the OSDCloudScriptsGUI PowerShell Module and start the OSDCloudScriptsGUI
-
-.EXAMPLE
-    Invoke-Expression (Invoke-WebRequest -Uri https://scripts.sight-sound.dev)
+    Starts ScriptHub (https://github.com/1eyeITguy/ScriptHub) on the cloudscripts folder of
+    Sight-Sound-Theatres-SysOps/OSD. Works in Windows PowerShell 5.1 and PowerShell 7, including OOBE
+    (Shift+F10). No admin needed to open it: each script asks for elevation when you run it.
 
 .EXAMPLE
     iex (irm scripts.sight-sound.dev)
 
 .NOTES
-    Edits / Modifications: Matthew Miles
-    Modified: 2024-01-13
-    Orginal Auther: David Segura
-    Orginal Code Link: https://github.com/OSDeploy/OSDCloudScriptsGUI/tree/main
+    ScriptHub launcher - launcher version 26.12.26.1
+    Keep this file plain ASCII. To roll out a newer ScriptHub, change $HubVer to the new release tag.
 #>
-[CmdletBinding()]
-param(
-    [System.String] $Owner = 'Sight-Sound-Theatres-SysOps',
-    [System.String] $Repo = 'osd'
-)
-# Set ProgressPreference to SilentlyContinue
-$ProgressPreference = 'SilentlyContinue'
 
-$ScriptName = 'scripts.sight-sound.dev'
-$ScriptVersion = '25.5.26.1'
-Write-Host -ForegroundColor Cyan "[i] $ScriptName version $ScriptVersion"
+& {
 
-$ExecutionPolicy = Get-ExecutionPolicy
-if ($ExecutionPolicy -eq 'Restricted') {
-    Write-Host -ForegroundColor Red "[!] ExecutionPolicy is Restricted"
-    Write-Host -ForegroundColor Cyan "[i] Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Force"
-    Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Force
-}
+    $Owner  = 'Sight-Sound-Theatres-SysOps'   # owner of the scripts repo
+    $Repo   = 'OSD'                           # the scripts repo
+    $Path   = 'cloudscripts'                  # folder inside the repo to browse
+    $HubVer = ''                              # pinned ScriptHub release tag (YY.M.D.N)
+    $Ref    = ''                              # optional: pin OSD to a tag or commit SHA ('' = default branch)
 
-$Repository = Invoke-RestMethod -Uri "https://api.github.com/repos/$Owner/$Repo"
+    $HubRepo = '1eyeITguy/ScriptHub'
 
-if ($Repository) {
-    Write-Host -ForegroundColor Green "[+] GitHub Repository $Owner/$Repo found"
-} else {
-    Write-Host -ForegroundColor Red "[!] GitHub Repository $Owner/$Repo not found"
-    Break
-}
+    $ErrorActionPreference = 'Stop'
+    $ProgressPreference = 'SilentlyContinue'   # 5.1's progress bar makes Invoke-WebRequest many times slower
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    # Process scope only: nothing is changed on the machine.
+    try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force } catch { Write-Verbose 'Execution policy is set by Group Policy.' }
 
-# To download the zip
-# https://api.github.com/repos/$Owner/$Repo/zipball/REF
+    Write-Host -ForegroundColor Cyan ('[i] scripts.sight-sound.dev - ScriptHub {0} - {1}/{2}/{3}' -f $HubVer, $Owner, $Repo, $Path)
 
-#region ScriptRepo
-    $ScriptRepoFileName = "$Repo.zip"
-    $ScriptRepoUrl = "https://github.com/$Owner/$Repo/archive/refs/heads/$($Repository.default_branch).zip"
-
-    $OutFile = Join-Path $env:TEMP $ScriptRepoFileName
-    # Remove existing Zip file
-    if (Test-Path $OutFile) {
-        Remove-Item $OutFile -Force
-    }
-
-    # Download Zip file
-    Invoke-WebRequest -Uri $ScriptRepoUrl -OutFile $OutFile
-
-    if (Test-Path $OutFile) {
-        Write-Host -ForegroundColor Green "[+] Repo $Repo downloaded to $OutFile"
-    } else {
-        Write-Host -ForegroundColor Red "[!] Repo $Repo could not be downloaded"
-        Break
-    }
-
-    # Expand Zip file
-    $CurrentFile = Get-Item -Path $OutFile
-    $DestinationPath = Join-Path $CurrentFile.DirectoryName $CurrentFile.BaseName
-    if (Test-Path $DestinationPath) {
-        Remove-Item $DestinationPath -Force -Recurse
-    }
-    Expand-Archive -Path $OutFile -DestinationPath $DestinationPath -Force
-    if (Test-Path $DestinationPath) {
-        Write-Host -ForegroundColor Green "[+] Repo $Repo expanded to $DestinationPath"
-    } else {
-        Write-Host -ForegroundColor Red "[!] Repo $Repo could not be expanded to $DestinationPath"
-        Break
-    }
-
-    # Set Scripts Path
-    $ScriptFilesRoot = Get-ChildItem -Path $DestinationPath -Directory | Select-Object -First 1 -ExpandProperty FullName
-    $ScriptFiles = "$ScriptFilesRoot\cloudscripts"
-    if (Test-Path $ScriptFiles) {
-        Write-Host -ForegroundColor Green "[+] Repo $Repo is set to $ScriptFiles"
-    }
-    else {
-        Write-Host -ForegroundColor Red "[!] Repo $Repo could not be created at $ScriptFiles"
-        Break
-    }
-#endregion
-
-#region OSDCloudScriptsGUI
-
-
-# OSDCloudScriptsGUI
-    $ScriptGuiFileName = 'OSDCloudScriptsGUI.zip'
-    $ScriptGuiUrl = 'https://github.com/OSDeploy/OSDCloudScriptsGUI/archive/refs/heads/main.zip'
-
-    $GUIOutFile = Join-Path $env:TEMP $ScriptGuiFileName
-    # Remove existing Zip file
-    if (Test-Path $GUIOutFile) {
-        Remove-Item $GUIOutFile -Force
-    }
-
-    # Download Zip file
-    Invoke-WebRequest -Uri $ScriptGuiUrl -OutFile $GUIOutFile
-
-    if (Test-Path $GUIOutFile) {
-        Write-Host -ForegroundColor Green "[+] OSDCloudScriptsGUI downloaded to $GUIOutFile"
-    }
-    else {
-        Write-Host -ForegroundColor Red "[!] OSDCloudScriptsGUI could not be downloaded"
-        Break
-    }
-
-    # Expand Zip file
-    $CurrentFile = Get-Item -Path $GUIOutFile
-    $DestinationPath = Join-Path $CurrentFile.DirectoryName $CurrentFile.BaseName
-    if (Test-Path $DestinationPath) {
-        Remove-Item $DestinationPath -Force -Recurse
-    }
-    Expand-Archive -Path $GUIOutFile -DestinationPath $DestinationPath -Force
-    if (Test-Path $DestinationPath) {
-        Write-Host -ForegroundColor Green "[+] OSDCloudScriptsGUI expanded to $DestinationPath"
-    }
-    else {
-        Write-Host -ForegroundColor Red "[!] OSDCloudScriptsGUI could not be expanded to $DestinationPath"
-        Break
-    }
-
-    # Set Excution Policy to RemoteSigned if $env:UserName is defaultuser0
-    if ($env:UserName -eq 'defaultuser0') {
-        Set-ExecutionPolicy -ExecutionPolicy RemoteSigned -Scope CurrentUser -Force
-        Write-Host -ForegroundColor Green "[+] Set-ExecutionPolicy to RemoteSigned for $env:UserName"
-    }
-
-    $isAdmin = ([Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole] "Administrator")
-    
-    # PowerShell Module
-    if ($isAdmin) {
-        $ModulePath = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\Modules\OSDCloudScriptsGUI"
-        if (Test-Path $ModulePath) {
-            Remove-Item $ModulePath -Recurse -Force
+    # Where the module is kept between runs (used when GitHub can't be reached).
+    $dataRoot = $null
+    foreach ($candidate in @($env:LOCALAPPDATA, $env:TEMP)) {
+        if (-not $candidate) { continue }
+        try {
+            $dir = Join-Path $candidate 'ScriptHub'
+            $null = New-Item -ItemType Directory -Path $dir -Force
+            $dataRoot = $dir
+            break
         }
-        # Copy Module
-        $SourceModuleRoot = Get-ChildItem -Path $DestinationPath -Directory | Select-Object -First 1 -ExpandProperty FullName
-        Copy-Item -Path $SourceModuleRoot -Destination $ModulePath -Recurse -Force -ErrorAction SilentlyContinue
-        if (Test-Path $ModulePath) {
-            Write-Host -ForegroundColor Green "[+] OSDCloudScriptsGUI Module copied to $ModulePath"
+        catch { Write-Verbose "Not writable: $candidate" }
+    }
+    if (-not $dataRoot) { throw 'ScriptHub: no writable folder in LOCALAPPDATA or TEMP.' }
+    $moduleHome = Join-Path $dataRoot 'module'
+
+    # 1. Download the pinned ScriptHub release (no PSGallery, NuGet provider or admin needed).
+    $work = Join-Path $env:TEMP ('shub-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    $zip = $work + '.zip'
+    $manifest = $null
+    $saved = $false
+    try {
+        Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/{0}/archive/refs/tags/{1}.zip' -f $HubRepo, $HubVer) -OutFile $zip -UserAgent 'ScriptHub-launcher'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $work)   # .NET 4.6.2+ rejects paths outside $work
+        $manifest = Get-ChildItem -LiteralPath $work -Filter 'ScriptHub.psd1' -Recurse | Select-Object -First 1
+        if (-not $manifest) { throw 'ScriptHub.psd1 not found in the download.' }
+        Get-ChildItem -LiteralPath $manifest.Directory.FullName -Recurse -File | Unblock-File
+
+        # Keep this copy for offline use.
+        if (Test-Path -LiteralPath $moduleHome) { Remove-Item -LiteralPath $moduleHome -Recurse -Force -ErrorAction SilentlyContinue }
+        if (-not (Test-Path -LiteralPath $moduleHome)) {
+            Copy-Item -LiteralPath $manifest.Directory.FullName -Destination $moduleHome -Recurse
+            $saved = $true
+        }
+        Write-Host -ForegroundColor Green '[+] ScriptHub downloaded'
+    }
+    catch {
+        Write-Warning ('ScriptHub could not be downloaded from GitHub: {0}' -f $_.Exception.Message)
+        if (Test-Path -LiteralPath (Join-Path $moduleHome 'ScriptHub.psd1')) {
+            Write-Warning ('Using the copy saved earlier in {0}.' -f $moduleHome)
         }
         else {
-            Write-Host -ForegroundColor Red "[!] OSDCloudScriptsGUI Module could not be copied to $ModulePath"
-            Break
-        }
-        try {
-            Import-Module $ModulePath -Force -ErrorAction Stop
-            Write-Host -ForegroundColor Green "[+] Import-Module $ModulePath -Force"
-        }
-        catch {
-            Write-Host -ForegroundColor Red "[!] Import-Module $ModulePath -Force"
-            Write-Error $_.Exception.Message
-            Break
+            throw 'ScriptHub is not available offline yet. Connect to the internet (in OOBE: join a Wi-Fi network) and run this again.'
         }
     }
-    else {
-        $ModulePath = "$env:TEMP\OSDCloudScriptsGUI\OSDCloudScriptsGUI-main\OSDCloudScriptsGUI.psm1"
-        try {
-            Import-Module $ModulePath -Force -ErrorAction Stop
-            Write-Host -ForegroundColor Green "[+] Import-Module $ModulePath -Force"
-        }
-        catch {
-            Write-Host -ForegroundColor Red "[!] Import-Module $ModulePath -Force"
-            Write-Error $_.Exception.Message
-            Break
-        }
+    finally {
+        Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
     }
 
-    Write-Host -ForegroundColor Green "[+] Start-OSDCloudScriptsGUI -Path $ScriptFiles"
-#endregion
+    # 2. Import and launch: the fresh download, or the saved copy when offline.
+    $module = Join-Path $moduleHome 'ScriptHub.psd1'
+    if ($manifest -and -not $saved) { $module = $manifest.FullName }   # downloaded, but the saved copy could not be replaced
+    Import-Module $module -Force
 
-
-if ($isAdmin) {
-    Write-Host -ForegroundColor Cyan "To start a new PowerShell session, type 'start powershell' and press enter"
-    Write-Host -ForegroundColor Cyan "Start-OSDCloudScriptsGUI can be run in the new PowerShell window"
+    $arguments = @{ Owner = $Owner; Repo = $Repo }
+    if ($Path) { $arguments['Path'] = $Path }
+    if ($Ref) { $arguments['Ref'] = $Ref }
+    Write-Host -ForegroundColor Green '[+] Starting ScriptHub (close the window to return here)'
+    try { Start-ScriptHub @arguments }
+    finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
 }
-
-Start-OSDCloudScriptsGUI -Path $ScriptFiles
