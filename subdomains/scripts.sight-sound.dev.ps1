@@ -9,7 +9,8 @@
 
 .NOTES
     ScriptHub launcher - launcher version 26.12.26.1
-    Keep this file plain ASCII. To roll out a newer ScriptHub, change $HubVer to the new release tag.
+    Keep this file plain ASCII. $HubVer is blank, so every launch uses the newest ScriptHub release; set it to a
+    tag (e.g. 'v26.12.26.1') to stay on one version.
 #>
 
 & {
@@ -17,7 +18,7 @@
     $Owner  = 'Sight-Sound-Theatres-SysOps'   # owner of the scripts repo
     $Repo   = 'OSD'                           # the scripts repo
     $Path   = 'cloudscripts'                  # folder inside the repo to browse
-    $HubVer = ''                              # pinned ScriptHub release tag (YY.M.D.N)
+    $HubVer = ''                              # '' = newest ScriptHub release; or pin a tag such as 'v26.12.26.1'
     $Ref    = ''                              # optional: pin OSD to a tag or commit SHA ('' = default branch)
 
     $HubRepo = '1eyeITguy/ScriptHub'
@@ -28,7 +29,7 @@
     # Process scope only: nothing is changed on the machine.
     try { Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force } catch { Write-Verbose 'Execution policy is set by Group Policy.' }
 
-    Write-Host -ForegroundColor Cyan ('[i] scripts.sight-sound.dev - ScriptHub {0} - {1}/{2}/{3}' -f $HubVer, $Owner, $Repo, $Path)
+    Write-Host -ForegroundColor Cyan ('[i] scripts.sight-sound.dev - ScriptHub {0} - {1}/{2}/{3}' -f $(if ($HubVer) { $HubVer } else { 'latest' }), $Owner, $Repo, $Path)
 
     # Where the module is kept between runs (used when GitHub can't be reached).
     $dataRoot = $null
@@ -45,12 +46,20 @@
     if (-not $dataRoot) { throw 'ScriptHub: no writable folder in LOCALAPPDATA or TEMP.' }
     $moduleHome = Join-Path $dataRoot 'module'
 
-    # 1. Download the pinned ScriptHub release (no PSGallery, NuGet provider or admin needed).
+    # 1. Download the ScriptHub release (no PSGallery, NuGet provider or admin needed).
     $work = Join-Path $env:TEMP ('shub-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     $zip = $work + '.zip'
     $manifest = $null
     $saved = $false
     try {
+        # Blank $HubVer = the newest release (pre-releases included while ScriptHub is Alpha/Beta).
+        if (-not $HubVer) {
+            $releases = Invoke-RestMethod -UseBasicParsing -Uri ('https://api.github.com/repos/{0}/releases?per_page=10' -f $HubRepo) -UserAgent 'ScriptHub-launcher'
+            $latest = @($releases | Where-Object { -not $_.draft }) | Select-Object -First 1
+            if (-not $latest -or [string]$latest.tag_name -notmatch '^[A-Za-z0-9._-]+$') { throw 'No ScriptHub release found.' }
+            $HubVer = [string]$latest.tag_name
+            Write-Verbose "Newest ScriptHub release: $HubVer"
+        }
         Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/{0}/archive/refs/tags/{1}.zip' -f $HubRepo, $HubVer) -OutFile $zip -UserAgent 'ScriptHub-launcher'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $work)   # .NET 4.6.2+ rejects paths outside $work
