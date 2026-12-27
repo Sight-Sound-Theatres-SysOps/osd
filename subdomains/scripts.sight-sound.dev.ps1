@@ -8,9 +8,9 @@
     iex (irm scripts.sight-sound.dev)
 
 .NOTES
-    ScriptHub launcher - launcher version 26.12.26.3
-    Keep this file plain ASCII. $HubVer is blank, so every launch uses the newest ScriptHub release; set it to a
-    tag (e.g. 'v26.12.26.1') to stay on one version.
+    ScriptHub launcher - launcher version 26.12.26.4
+    Keep this file plain ASCII. $HubVer is 'main', so every launch uses the latest ScriptHub code; set it to a
+    tag (e.g. 'v26.12.26.3') to stay on one version.
 #>
 
 & {
@@ -18,7 +18,7 @@
     $Owner  = 'Sight-Sound-Theatres-SysOps'   # owner of the scripts repo
     $Repo   = 'OSD'                           # the scripts repo
     $Path   = 'cloudscripts'                  # folder inside the repo to browse
-    $HubVer = ''                              # '' = newest ScriptHub release; or pin a tag such as 'v26.12.26.1'
+    $HubVer = 'main'                          # 'main' = latest ScriptHub code; '' = newest release; or a tag such as 'v26.12.26.3'
     $Ref    = ''                              # optional: pin OSD to a tag or commit SHA ('' = default branch)
 
     $HubRepo = '1eyeITguy/ScriptHub'
@@ -76,8 +76,10 @@
             $HubVer = [string]$latest.tag_name
             Write-Step ('Newest ScriptHub release: {0}' -f $HubVer)
         }
+        if ($HubVer -notmatch '^[A-Za-z0-9._-]+$') { throw ('Invalid $HubVer: {0}' -f $HubVer) }
+        $kind = $(if ($HubVer -eq 'main') { 'heads' } else { 'tags' })   # 'main' follows the main branch (not a release)
         Write-Busy ('Downloading ScriptHub {0}' -f $HubVer)
-        Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/{0}/archive/refs/tags/{1}.zip' -f $HubRepo, $HubVer) -OutFile $zip -UserAgent 'ScriptHub-launcher'
+        Invoke-WebRequest -UseBasicParsing -Uri ('https://github.com/{0}/archive/refs/{1}/{2}.zip' -f $HubRepo, $kind, $HubVer) -OutFile $zip -UserAgent 'ScriptHub-launcher'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [System.IO.Compression.ZipFile]::ExtractToDirectory($zip, $work)   # .NET 4.6.2+ rejects paths outside $work
         $manifest = Get-ChildItem -LiteralPath $work -Filter 'ScriptHub.psd1' -Recurse | Select-Object -First 1
