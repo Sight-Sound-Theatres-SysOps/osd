@@ -115,7 +115,9 @@
     $arguments = @{ Owner = $Owner; Repo = $Repo }
     if ($Path) { $arguments['Path'] = $Path }
     if ($Ref) { $arguments['Ref'] = $Ref }
-    Write-Step ('ScriptHub {0} loaded' -f $loaded.Version)
+    $label = [string]$loaded.Version
+    try { $label = & $loaded { Get-ScriptHubVersionLabel -Short } } catch { Write-Verbose 'Older ScriptHub: version number only.' }
+    Write-Step ('ScriptHub {0} loaded' -f $label)
     Write-Busy 'Opening the ScriptHub window (close it to return here)'
     try { Start-ScriptHub @arguments }
     finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
