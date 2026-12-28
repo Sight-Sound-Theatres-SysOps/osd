@@ -20,6 +20,7 @@
     $Path   = 'cloudscripts'                  # folder inside the repo to browse
     $HubVer = 'main'                          # 'main' = latest ScriptHub code; '' = newest release; or a tag such as 'v26.12.26.3'
     $Ref    = ''                              # optional: pin OSD to a tag or commit SHA ('' = default branch)
+    $ClearCacheOnExit = $true                 # remove the downloaded scripts when ScriptHub closes
 
     $HubRepo = '1eyeITguy/ScriptHub'
 
@@ -115,6 +116,10 @@
     $arguments = @{ Owner = $Owner; Repo = $Repo }
     if ($Path) { $arguments['Path'] = $Path }
     if ($Ref) { $arguments['Ref'] = $Ref }
+    if ($ClearCacheOnExit) {
+        if ((Get-Command Start-ScriptHub).Parameters.ContainsKey('ClearCacheOnExit')) { $arguments['ClearCacheOnExit'] = $true }
+        else { Write-Problem 'This ScriptHub version cannot clear the downloaded scripts on exit.' }
+    }
     $label = [string]$loaded.Version
     try { $label = & $loaded { Get-ScriptHubVersionLabel -Short } } catch { Write-Verbose 'Older ScriptHub: version number only.' }
     Write-Step ('ScriptHub {0} loaded' -f $label)
